@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CANDIDATE
+  INTERVIEWER
+}
+
+enum SubmissionStatus {
+  ACCEPTED
+  ERROR
+  TIMEOUT
+}
+
+model User {
+  id          String       @id @default(auto()) @map("_id") @db.ObjectId
+  name        String
+  email       String       @unique
+  password    String
+  role        Role         @default(CANDIDATE)
+  hostedRooms Room[]       @relation("HostedRooms")
+  submissions Submission[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Room {
+  id          String       @id @default(auto()) @map("_id") @db.ObjectId
+  roomId      String       @unique
+  title       String       @default("Untitled Interview Room")
+  language    String       @default("javascript")
+  code        String       @default("// Write your solution here...\n")
+  hostId      String       @db.ObjectId
+  host        User         @relation("HostedRooms", fields: [hostId], references: [id], onDelete: Cascade)
+  isActive    Boolean      @default(true)
+  submissions Submission[]
+  feedback    Feedback?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([hostId])
+}
+
+model Submission {
+  id         String           @id @default(auto()) @map("_id") @db.ObjectId
+  roomId     String           @db.ObjectId
+  room       Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId     String           @db.ObjectId
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  language   String
+  code       String
+  stdin      String           @default("")
+  output     String           @default("")
+  status     SubmissionStatus
+  execTimeMs Int              @default(0)
+  createdAt  DateTime         @default(now())
+
+  @@index([roomId])
+  @@index([userId])
+}
+
+model Feedback {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId          String   @unique @db.ObjectId
+  room            Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  interviewerNote String   @default("")
+  aiSummary       String?
+  rating          Int?
+  createdAt       DateTime @default(now())
+}
