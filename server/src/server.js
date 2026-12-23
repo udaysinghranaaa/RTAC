@@ -8,6 +8,7 @@ import prisma from './utils/prisma.js';
 import authRoutes from './routes/authRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
 import executionRoutes from './routes/executionRoutes.js';
+import feedbackRoutes from './routes/feedbackRoutes.js';
 import { flushAllPendingSaves, initRoomSocket } from './socket/roomSocket.js';
 
 const app = express();
@@ -73,6 +74,7 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/execute', executionRoutes);
+app.use('/api/feedback', feedbackRoutes);
 
 // 404 Handler
 app.use((req, res) => {

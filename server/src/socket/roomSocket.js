@@ -1,12 +1,16 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import prisma from '../utils/prisma.js';
 import { isSupportedLanguage } from '../utils/starterCode.js';
 
 const SAVE_DEBOUNCE_MS = 1500;
+const MAX_CHAT_MESSAGES = 50;
+const MAX_CHAT_TEXT_LENGTH = 500;
 
 // In-memory state per room
 const roomUsersMap = new Map(); // Map<roomId, Array<{ socketId, userId, name, role }>>
 const roomStateCache = new Map(); // Map<roomId, { code, language, title }>
+const roomMessagesMap = new Map(); // Map<roomId, Array<{ id, userId, name, role, text, createdAt }>>
 const pendingCodeMap = new Map(); // Map<roomId, string>
 const saveTimersMap = new Map(); // Map<roomId, NodeJS.Timeout>
 
@@ -157,13 +161,14 @@ export const initRoomSocket = (io) => {
 
         const cachedState = roomStateCache.get(normalizedRoomId);
 
-        // Send latest code and language to the joining socket
+        // Send latest code, language, and chat history to the joining socket
         socket.emit('room:sync', {
           roomId: normalizedRoomId,
           title: cachedState.title,
           code: cachedState.code,
           language: cachedState.language,
         });
+        socket.emit('chat:history', roomMessagesMap.get(normalizedRoomId) || []);
 
         // Notify all participants in the room of the updated user list
         io.to(normalizedRoomId).emit('room:users', updatedUsers);
@@ -240,6 +245,43 @@ export const initRoomSocket = (io) => {
         console.error('[Socket] language:change error:', error);
         socket.emit('room:error', { message: 'Failed to update language.' });
       }
+    });
+
+    socket.on('chat:send', ({ roomId, text } = {}) => {
+      const normalizedRoomId = String(roomId || socket.data.currentRoomId || '')
+        .trim()
+        .toUpperCase();
+
+      if (!normalizedRoomId || typeof text !== 'string') {
+        return;
+      }
+
+      const trimmedText = text.trim();
+      if (!trimmedText) {
+        return;
+      }
+
+      if (trimmedText.length > MAX_CHAT_TEXT_LENGTH) {
+        socket.emit('room:error', {
+          message: `Chat messages cannot exceed ${MAX_CHAT_TEXT_LENGTH} characters.`,
+        });
+        return;
+      }
+
+      const message = {
+        id: crypto.randomUUID(),
+        userId: socket.user.id,
+        name: socket.user.name,
+        role: socket.user.role,
+        text: trimmedText,
+        createdAt: new Date().toISOString(),
+      };
+
+      const existingMessages = roomMessagesMap.get(normalizedRoomId) || [];
+      const updatedMessages = [...existingMessages, message].slice(-MAX_CHAT_MESSAGES);
+      roomMessagesMap.set(normalizedRoomId, updatedMessages);
+
+      io.to(normalizedRoomId).emit('chat:message', message);
     });
 
     socket.on('room:leave', async ({ roomId } = {}) => {
