@@ -52,6 +52,7 @@ export const flushAllPendingSaves = async () => {
 const removeSocketFromRoom = async (io, socket, roomId) => {
   if (!roomId) return;
 
+  socket.to(roomId).emit('webrtc:peer-left', { socketId: socket.id });
   await socket.leave(roomId);
 
   const currentUsers = roomUsersMap.get(roomId) || [];
@@ -294,6 +295,56 @@ export const initRoomSocket = (io) => {
       if (socket.data.currentRoomId === targetRoomId) {
         socket.data.currentRoomId = null;
       }
+    });
+
+    // WebRTC 1-on-1 Call Signaling
+    socket.on('webrtc:ready', ({ roomId } = {}) => {
+      const normalizedRoomId = String(roomId || socket.data.currentRoomId || '')
+        .trim()
+        .toUpperCase();
+      if (!normalizedRoomId) return;
+
+      socket.to(normalizedRoomId).emit('webrtc:ready', {
+        socketId: socket.id,
+        userId: socket.user.id,
+        name: socket.user.name,
+        role: socket.user.role,
+      });
+    });
+
+    socket.on('webrtc:offer', ({ to, offer } = {}) => {
+      if (!to || !offer) return;
+      io.to(to).emit('webrtc:offer', {
+        from: socket.id,
+        user: socket.user,
+        offer,
+      });
+    });
+
+    socket.on('webrtc:answer', ({ to, answer } = {}) => {
+      if (!to || !answer) return;
+      io.to(to).emit('webrtc:answer', {
+        from: socket.id,
+        user: socket.user,
+        answer,
+      });
+    });
+
+    socket.on('webrtc:ice-candidate', ({ to, candidate } = {}) => {
+      if (!to || !candidate) return;
+      io.to(to).emit('webrtc:ice-candidate', {
+        from: socket.id,
+        candidate,
+      });
+    });
+
+    socket.on('webrtc:hangup', ({ roomId } = {}) => {
+      const normalizedRoomId = String(roomId || socket.data.currentRoomId || '')
+        .trim()
+        .toUpperCase();
+      if (!normalizedRoomId) return;
+
+      socket.to(normalizedRoomId).emit('webrtc:peer-left', { socketId: socket.id });
     });
 
     socket.on('disconnect', async () => {

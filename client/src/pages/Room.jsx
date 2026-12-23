@@ -20,10 +20,12 @@ import {
   Terminal,
   Trash2,
   Users,
+  Video,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import api from '../utils/api.js';
 import { createSocket } from '../utils/socket.js';
+import VideoCall from '../components/VideoCall.jsx';
 
 const LANGUAGE_OPTIONS = [
   { value: 'javascript', label: 'JavaScript' },
@@ -134,6 +136,11 @@ export default function Room() {
   const [feedbackError, setFeedbackError] = useState('');
   const [generatingAi, setGeneratingAi] = useState(false);
 
+  // Phase 5: WebRTC Video Call state
+  const [socketInstanceState, setSocketInstanceState] = useState(null);
+  const [isCallOpen, setIsCallOpen] = useState(false);
+  const [callStatus, setCallStatus] = useState({ inCall: false, hasWaitingPeer: false });
+
   const socketRef = useRef(null);
   const isRemoteUpdateRef = useRef(false);
   const latestCodeRef = useRef('');
@@ -201,6 +208,7 @@ export default function Room() {
         // 2. Connect authenticated Socket.io client
         socketInstance = createSocket(token);
         socketRef.current = socketInstance;
+        setSocketInstanceState(socketInstance);
 
         socketInstance.on('connect', () => {
           if (!isMounted) return;
@@ -302,6 +310,7 @@ export default function Room() {
         socketInstance.disconnect();
       }
       socketRef.current = null;
+      setSocketInstanceState(null);
     };
   }, [normalizedRoomId, token, user?.id]);
 
@@ -592,6 +601,28 @@ export default function Room() {
               {participants.length}
             </span>
           </div>
+
+          {/* Call / Video Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsCallOpen((prev) => !prev)}
+            title="Toggle Audio / Video Call"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              callStatus.inCall
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                : isCallOpen
+                ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <Video className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {callStatus.inCall ? 'In Call' : 'Call'}
+            </span>
+            {!callStatus.inCall && callStatus.hasWaitingPeer && (
+              <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -1112,6 +1143,16 @@ export default function Room() {
           )}
         </aside>
       </div>
+
+      {/* Phase 5: Floating Collapsible WebRTC Audio/Video Call Dock */}
+      <VideoCall
+        socket={socketInstanceState}
+        roomId={normalizedRoomId}
+        currentUser={user}
+        isOpen={isCallOpen}
+        onClose={() => setIsCallOpen(false)}
+        onCallStatusChange={setCallStatus}
+      />
     </div>
   );
 }
