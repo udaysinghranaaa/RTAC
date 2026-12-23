@@ -8,9 +8,13 @@ export default function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-3 text-slate-400">
-        <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
-        <p className="text-sm font-mono tracking-wide">Verifying session...</p>
+      <div className="min-h-screen bg-[#040711] flex flex-col items-center justify-center gap-3 text-slate-400">
+        <div className="h-10 w-10 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-center shadow-lg shadow-indigo-500/10">
+          <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+        </div>
+        <p className="text-xs font-mono tracking-wider uppercase text-slate-400">
+          Verifying session...
+        </p>
       </div>
     );
   }
