@@ -7,6 +7,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import prisma from './utils/prisma.js';
 import authRoutes from './routes/authRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
+import executionRoutes from './routes/executionRoutes.js';
 import { flushAllPendingSaves, initRoomSocket } from './socket/roomSocket.js';
 
 const app = express();
@@ -71,6 +72,7 @@ app.get('/api/health', async (_req, res) => {
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
+app.use('/api/execute', executionRoutes);
 
 // 404 Handler
 app.use((req, res) => {

@@ -5,11 +5,14 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  Clock,
   Code2,
   Copy,
+  History,
   Loader2,
   Play,
   Terminal,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -23,11 +26,23 @@ const LANGUAGE_OPTIONS = [
   { value: 'cpp', label: 'C++' },
 ];
 
+const STATUS_BADGE_STYLES = {
+  ACCEPTED: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  ERROR: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  TIMEOUT: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+};
+
 const getInitials = (name = '') => {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const prependUniqueSubmission = (prev, nextSubmission) => {
+  if (!nextSubmission?.id) return prev;
+  const filtered = prev.filter((item) => item.id !== nextSubmission.id);
+  return [nextSubmission, ...filtered].slice(0, 20);
 };
 
 export default function Room() {
@@ -40,10 +55,18 @@ export default function Room() {
   const [language, setLanguage] = useState('javascript');
   const [code, setCode] = useState('');
   const [participants, setParticipants] = useState([]);
-  const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting | connected | disconnected
+  const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [loadingRoom, setLoadingRoom] = useState(true);
   const [roomError, setRoomError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // Phase 3: Execution & Console state
+  const [stdin, setStdin] = useState('');
+  const [running, setRunning] = useState(false);
+  const [activeTab, setActiveTab] = useState('console'); // 'console' | 'history'
+  const [activeResult, setActiveResult] = useState(null);
+  const [submissions, setSubmissions] = useState([]);
+  const [execError, setExecError] = useState('');
 
   const socketRef = useRef(null);
   const isRemoteUpdateRef = useRef(false);
@@ -58,15 +81,27 @@ export default function Room() {
       setRoomError('');
 
       try {
-        // 1. Validate room exists via REST API
-        const { data } = await api.get(`/rooms/${normalizedRoomId}`);
+        // 1. Validate room & fetch recent submissions in parallel
+        const [roomRes, submissionsRes] = await Promise.all([
+          api.get(`/rooms/${normalizedRoomId}`),
+          api.get(`/execute/submissions/${normalizedRoomId}`).catch(() => ({
+            data: { success: true, submissions: [] },
+          })),
+        ]);
         if (!isMounted) return;
 
-        const fetchedRoom = data.room;
+        const fetchedRoom = roomRes.data.room;
         setRoomTitle(fetchedRoom.title || 'Untitled Interview Room');
         setLanguage(fetchedRoom.language || 'javascript');
         latestCodeRef.current = fetchedRoom.code || '';
         setCode(fetchedRoom.code || '');
+
+        const initialSubmissions = submissionsRes.data?.submissions || [];
+        setSubmissions(initialSubmissions);
+        if (initialSubmissions.length > 0) {
+          setActiveResult(initialSubmissions[0]);
+        }
+
         setLoadingRoom(false);
 
         // 2. Connect authenticated Socket.io client
@@ -120,6 +155,13 @@ export default function Room() {
           setLanguage(remoteLanguage);
         });
 
+        socketInstance.on('execution:result', ({ submission }) => {
+          if (!isMounted || !submission) return;
+          setExecError('');
+          setActiveResult(submission);
+          setSubmissions((prev) => prependUniqueSubmission(prev, submission));
+        });
+
         socketInstance.on('room:error', ({ message }) => {
           if (!isMounted) return;
           setRoomError(message || 'Room error occurred.');
@@ -152,7 +194,6 @@ export default function Room() {
   const handleEditorChange = (value) => {
     const nextCode = value ?? '';
 
-    // Prevent feedback loop when applying remote Socket.io updates
     if (isRemoteUpdateRef.current) {
       isRemoteUpdateRef.current = false;
       latestCodeRef.current = nextCode;
@@ -184,6 +225,52 @@ export default function Room() {
         language: nextLang,
       });
     }
+  };
+
+  const handleRunCode = async () => {
+    if (running) return;
+    setExecError('');
+
+    const codeToRun = latestCodeRef.current;
+    if (!codeToRun.trim()) {
+      setExecError('Cannot execute empty code.');
+      setActiveTab('console');
+      return;
+    }
+
+    setRunning(true);
+    setActiveTab('console');
+
+    try {
+      const { data } = await api.post('/execute', {
+        roomId: normalizedRoomId,
+        language,
+        code: codeToRun,
+        stdin,
+      });
+
+      if (data?.success && data.submission) {
+        setActiveResult(data.submission);
+        setSubmissions((prev) => prependUniqueSubmission(prev, data.submission));
+      }
+    } catch (err) {
+      setExecError(
+        err.response?.data?.message || 'Failed to execute code. Please try again.'
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleSelectSubmission = (submission) => {
+    setExecError('');
+    setActiveResult(submission);
+    setActiveTab('console');
+  };
+
+  const handleClearOutput = () => {
+    setExecError('');
+    setActiveResult(null);
   };
 
   const handleCopyRoomCode = async () => {
@@ -358,7 +445,7 @@ export default function Room() {
         </div>
       )}
 
-      {/* Split Workspace: Monaco Editor + Phase 3 Execution Console Placeholder */}
+      {/* Split Workspace: Monaco Editor + Console & Execution Panel */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Collaborative Monaco Editor */}
         <section className="flex-1 min-h-0 min-w-0 bg-[#1e1e1e]">
@@ -382,50 +469,206 @@ export default function Room() {
           />
         </section>
 
-        {/* Right / Bottom Panel Reserved for Phase 3: Code Execution & Console */}
-        <aside className="h-56 lg:h-auto lg:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-900/80 flex flex-col">
-          <div className="h-11 px-4 border-b border-slate-800 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
-              <Terminal className="h-4 w-4 text-emerald-400" />
-              Console &amp; Execution
+        {/* Right / Bottom Panel: Code Execution, STDIN, Output & Submission History */}
+        <aside className="h-80 lg:h-auto lg:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-900/90 flex flex-col min-h-0">
+          {/* Panel Header + Run Button */}
+          <div className="h-12 px-3.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1 rounded-lg bg-slate-950/90 p-1 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setActiveTab('console')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                  activeTab === 'console'
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+                Console
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                  activeTab === 'history'
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <History className="h-3.5 w-3.5 text-indigo-400" />
+                History
+                <span className="rounded-full bg-slate-900 px-1.5 py-0.2 text-[10px] font-mono text-slate-300">
+                  {submissions.length}
+                </span>
+              </button>
             </div>
+
             <button
               type="button"
-              disabled
-              title="Code execution will be enabled in Phase 3"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/30 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300/70 cursor-not-allowed"
+              onClick={handleRunCode}
+              disabled={running}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white shadow-md shadow-emerald-950/60 transition cursor-pointer"
             >
-              <Play className="h-3 w-3" />
-              Run Code
+              {running ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Running...
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Run Code
+                </>
+              )}
             </button>
           </div>
 
-          <div className="flex-1 p-4 flex flex-col justify-between gap-4 overflow-y-auto">
-            <div className="space-y-2">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
-                Standard Input (stdin)
-              </span>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs font-mono text-slate-500">
-                Custom input panel coming in Phase 3...
+          {/* Panel Body */}
+          {activeTab === 'console' ? (
+            <div className="flex-1 p-3.5 flex flex-col gap-3.5 min-h-0 overflow-y-auto">
+              {/* STDIN Input */}
+              <div className="space-y-1.5 shrink-0">
+                <label
+                  htmlFor="stdin-input"
+                  className="block text-[11px] font-mono uppercase tracking-wider text-slate-400"
+                >
+                  Standard Input (stdin)
+                </label>
+                <textarea
+                  id="stdin-input"
+                  rows={3}
+                  value={stdin}
+                  onChange={(e) => setStdin(e.target.value)}
+                  placeholder="Enter custom input passed to stdin..."
+                  className="w-full resize-none rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-2 text-xs font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition"
+                />
               </div>
-            </div>
 
-            <div className="flex-1 flex flex-col space-y-2">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
-                Output
-              </span>
-              <div className="flex-1 rounded-xl border border-dashed border-slate-800 bg-slate-950/70 p-4 flex flex-col items-center justify-center text-center">
-                <Terminal className="h-6 w-6 text-slate-600 mb-2" />
-                <p className="text-xs font-medium text-slate-300">
-                  Phase 3: Code Execution &amp; Console
-                </p>
-                <p className="text-[11px] text-slate-500 mt-1 max-w-[230px]">
-                  Sandboxed execution output, runtime metrics, and submission history will appear
-                  here.
-                </p>
+              {/* Output Terminal */}
+              <div className="flex-1 flex flex-col min-h-[160px] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                      Output
+                    </span>
+                    {activeResult?.status && (
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                          STATUS_BADGE_STYLES[activeResult.status] ||
+                          'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {activeResult.status}
+                      </span>
+                    )}
+                    {typeof activeResult?.execTimeMs === 'number' && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
+                        <Clock className="h-3 w-3 text-slate-500" />
+                        {activeResult.execTimeMs} ms
+                      </span>
+                    )}
+                  </div>
+
+                  {(activeResult || execError) && (
+                    <button
+                      type="button"
+                      onClick={handleClearOutput}
+                      title="Clear output"
+                      className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-300 transition cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {execError ? (
+                  <div className="flex-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-mono text-rose-300 whitespace-pre-wrap overflow-auto">
+                    {execError}
+                  </div>
+                ) : activeResult ? (
+                  <div className="flex-1 rounded-xl border border-slate-800 bg-slate-950 p-3 flex flex-col min-h-0">
+                    {activeResult.user?.name && (
+                      <div className="pb-2 mb-2 border-b border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                        <span>
+                          Run by <span className="text-slate-300">{activeResult.user.name}</span> (
+                          {activeResult.language})
+                        </span>
+                        {activeResult.createdAt && (
+                          <span>{new Date(activeResult.createdAt).toLocaleTimeString()}</span>
+                        )}
+                      </div>
+                    )}
+                    <pre className="flex-1 text-xs font-mono text-slate-200 whitespace-pre-wrap break-words overflow-auto">
+                      {activeResult.output || '(Program exited with no output)'}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="flex-1 rounded-xl border border-dashed border-slate-800 bg-slate-950/70 p-4 flex flex-col items-center justify-center text-center">
+                    <Terminal className="h-6 w-6 text-slate-600 mb-2" />
+                    <p className="text-xs font-medium text-slate-300">Ready to Execute</p>
+                    <p className="text-[11px] text-slate-500 mt-1 max-w-[240px]">
+                      Click <span className="text-emerald-400 font-medium">Run Code</span> to
+                      execute in the sandbox and broadcast output to everyone in this room.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
-          </div>
+          ) : (
+            /* Submission History Tab */
+            <div className="flex-1 p-3.5 overflow-y-auto space-y-2.5">
+              {submissions.length === 0 ? (
+                <div className="h-full rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-6 flex flex-col items-center justify-center text-center">
+                  <History className="h-6 w-6 text-slate-600 mb-2" />
+                  <p className="text-xs font-medium text-slate-300">No submissions yet</p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Run code from the Console tab to record room execution history.
+                  </p>
+                </div>
+              ) : (
+                submissions.map((sub) => {
+                  const isSelected = activeResult?.id === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleSelectSubmission(sub)}
+                      className={`w-full text-left rounded-xl border p-3 transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-500/10 border-indigo-500/50'
+                          : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-semibold text-white truncate">
+                          {sub.user?.name || 'Participant'}
+                        </span>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                            STATUS_BADGE_STYLES[sub.status] ||
+                            'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {sub.status}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                        <span className="uppercase">{sub.language}</span>
+                        <span>
+                          {sub.execTimeMs} ms ·{' '}
+                          {sub.createdAt
+                            ? new Date(sub.createdAt).toLocaleTimeString()
+                            : ''}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </aside>
       </div>
     </div>
