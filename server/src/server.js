@@ -14,13 +14,50 @@ import { flushAllPendingSaves, initRoomSocket } from './socket/roomSocket.js';
 const app = express();
 const server = http.createServer(app);
 
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const sanitizeOrigin = (rawOrigin) => {
+  if (typeof rawOrigin !== 'string') return '';
+
+  const cleaned = rawOrigin
+    .replace(/[\r\n\t]+/g, '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim()
+    .replace(/[^\x21-\x7E]/g, '');
+
+  if (!cleaned) return '';
+
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+  } catch {
+    // Fallback if a bare host or malformed URL was provided
+  }
+
+  return cleaned.replace(/\/+$/, '');
+};
+
+const parseAllowedOrigins = (rawEnv) => {
+  if (typeof rawEnv !== 'string' || !rawEnv.trim()) {
+    return ['http://localhost:5173'];
+  }
+
+  const origins = rawEnv
+    .split(',')
+    .map(sanitizeOrigin)
+    .filter(Boolean);
+
+  return origins.length > 0 ? Array.from(new Set(origins)) : ['http://localhost:5173'];
+};
+
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.CLIENT_URL);
 const PORT = Number(process.env.PORT) || 5000;
 
 // Socket.io instance initialized on the shared HTTP server
 const io = new SocketIOServer(server, {
   cors: {
-    origin: CLIENT_URL,
+    origin: ALLOWED_ORIGINS,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
   },
@@ -33,7 +70,7 @@ initRoomSocket(io);
 app.use(helmet());
 app.use(
   cors({
-    origin: CLIENT_URL,
+    origin: ALLOWED_ORIGINS,
     credentials: true,
   })
 );
@@ -114,7 +151,9 @@ app.use((err, _req, res, _next) => {
 
 // Start HTTP + Socket.io server
 server.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT} (CORS allowed: ${CLIENT_URL})`);
+  console.log(
+    `Server running on http://localhost:${PORT} (CORS allowed: ${ALLOWED_ORIGINS.join(', ')})`
+  );
 });
 
 // Graceful shutdown
